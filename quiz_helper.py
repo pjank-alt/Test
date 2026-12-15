@@ -2,6 +2,7 @@
 """Quiz-Helper: findet zu einer Frage die passende Stelle im Skript."""
 import sys
 import re
+import unicodedata
 from pathlib import Path
 
 STOP = set(
@@ -38,12 +39,32 @@ def split_chunks(text):
     return [c.strip() for c in parts if len(c.strip()) > 40]
 
 
-def score(question, chunk):
-    q = set(re.findall(r"[a-zäöüß]{3,}", question.lower())) - STOP
+def normalize(s):
+    s = unicodedata.normalize("NFKD", s).replace("ß", "ss")
+    return re.sub(r"[^a-z0-9]+", " ", s.lower())
+
+
+def terms(s):
+    return [t for t in normalize(s).split() if len(t) >= 3 and t not in STOP]
+
+
+def is_toc(chunk):
+    return "..." in chunk or re.search(
+        r"(inhalts|abbildungs|abkuerzungs|literatur)verzeichnis", chunk, re.I) is not None
+
+
+def score(question, chunk_terms, chunk):
+    q = terms(question)
     if not q:
         return 0.0
-    c = set(re.findall(r"[a-zäöüß]{3,}", chunk.lower()))
-    return len(q & c) / len(q)
+    matched = [t for t in q if t in chunk_terms]
+    base = len(matched) / len(q)
+    weight = (sum(2 if len(t) >= 7 else 1 for t in matched)
+              / sum(2 if len(t) >= 7 else 1 for t in q))
+    s = 0.5 * base + 0.5 * weight
+    if is_toc(chunk):
+        s *= 0.3
+    return s
 
 
 def ocr_screen():
@@ -111,13 +132,13 @@ def search(data, raw):
             m = re.match(r"([A-E])\s*[).:]?\s*(.+)", p)
             if m:
                 options[m.group(1)] = m.group(2)
-    ranked = sorted(((score(raw, c), c) for c in data), reverse=True)[:3]
+    ranked = sorted(((score(raw, ct, c), c) for c, ct in data), reverse=True)[:3]
     for s, c in ranked:
         print(f"\n--- Treffer ({s:.0%}) ---\n{c[:600]}")
     if options:
         print("\nOptionen im Skript gefunden:")
         for k, v in options.items():
-            hits = [c for c in data if v.lower() in c.lower()]
+            hits = [c for c, ct in data if normalize(v) in normalize(c)]
             print(f"  {k}: {len(hits)} Abschnitte -> {v[:80]}")
 
 
@@ -126,7 +147,7 @@ def main():
     screen_mode = "--screen" in sys.argv
     hotkey_mode = "--hotkey" in sys.argv
     script_path = args[0] if args else "skript.txt"
-    data = split_chunks(load_text(script_path))
+    data = [(c, set(terms(c))) for c in split_chunks(load_text(script_path))]
     print(f"{len(data)} Abschnitte aus '{script_path}' geladen.")
     if hotkey_mode:
         run_hotkey(script_path, data)
