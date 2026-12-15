@@ -74,7 +74,7 @@ def ocr_screen():
         from PIL import Image
     except ImportError:
         sys.exit("Fehlt: 'pip install mss pillow pytesseract' und Tesseract-OCR installiert sein.")
-    with mss.mss() as sct:
+    with mss.MSS() as sct:
         shot = sct.grab(sct.monitors[1])
         img = Image.frombytes("RGB", shot.size, shot.rgb)
     return pytesseract.image_to_string(img, lang="deu+eng")
